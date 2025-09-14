@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Monthly Calendar</title>
+  <style>
+    :root {
+      --bg: #0b0b0f;
+      --fg: #e8e8f0;
+      --muted: #a3a3ad;
+      --accent: #7aa2f7;
+      --grid: #1a1a22;
+      --today-bg: #2a3b5f;
+      --today-fg: #eaf2ff;
+      --hover: #15151b;
+      --card: #101018;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+                   Roboto, Oxygen, Ubuntu, Cantarell, "Helvetica Neue", Arial, "Apple Color Emoji",
+                   "Segoe UI Emoji", "Segoe UI Symbol", sans-serif;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .wrap {
+      width: min(100%, 900px);
+      background: var(--card);
+      border: 1px solid var(--grid);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.25);
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 4px 16px;
+      border-bottom: 1px solid var(--grid);
+    }
+    .title {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .month-label {
+      font-size: clamp(1.2rem, 4vw, 1.6rem);
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .meta { color: var(--muted); font-size: 0.9rem; }
+    nav a, .btn {
+      color: var(--fg);
+      text-decoration: none;
+      padding: 8px 12px;
+      border: 1px solid var(--grid);
+      border-radius: 10px;
+      background: transparent;
+      transition: background 0.2s ease;
+      font-size: 0.95rem;
+    }
+    nav a:hover, .btn:hover { background: var(--hover); }
+    .spacer { flex: 1; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 8px;
+      padding-top: 16px;
+    }
+    .dow {
+      text-align: center;
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.85rem;
+      padding: 8px 0;
+    }
+    .cell {
+      min-height: 90px;
+      border: 1px solid var(--grid);
+      border-radius: 12px;
+      padding: 8px;
+      position: relative;
+      background: #0e0e14;
+    }
+    .cell.other-month { opacity: 0.35; }
+    .day-num {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .today {
+      border-color: var(--today-bg);
+      background: linear-gradient(180deg, var(--today-bg), rgba(42,59,95,0.25));
+    }
+    .today .day-num {
+      color: var(--today-fg);
+      font-weight: 800;
+    }
+    .legend {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      opacity: 0.8;
+    }
+    @media (max-width: 640px) {
+      .cell { min-height: 72px; }
+      .day-num { font-size: 0.85rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <nav id="nav-left"></nav>
+      <div class="title">
+        <div class="month-label" id="monthLabel">—</div>
+        <div class="meta" id="meta"></div>
+      </div>
+      <nav id="nav-right"></nav>
+    </header>
+
+    <section class="grid" id="grid-headers"></section>
+    <section class="grid" id="calendar"></section>
+    <div class="legend">Params: <code>?tz=Asia/Kolkata&month=2025-09&weekstart=mon</code></div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const tzParam = params.get("tz");
+    const monthParam = params.get("month"); // YYYY-MM
+    const wsParam = params.get("weekstart"); // 'mon' or 'sun'
+    const weekStartMonday = (wsParam || 'mon').toLowerCase().startsWith('m');
+
+    function isValidTimeZone(tz) {
+      try { Intl.DateTimeFormat(undefined, { timeZone: tz }).format(); return true; }
+      catch(e) { return false; }
+    }
+    const timeZone = tzParam && isValidTimeZone(tzParam) ? tzParam : Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+    // Get "today" in target TZ via formatToParts
+    function tzNowParts(tz) {
+      const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+      const parts = fmt.formatToParts(new Date());
+      const y = +parts.find(p => p.type === 'year').value;
+      const m = +parts.find(p => p.type === 'month').value; // 1-12
+      const d = +parts.find(p => p.type === 'day').value;
+      return { y, m, d };
+    }
+
+    const today = tzNowParts(timeZone);
+
+    // Determine target month/year
+    let year, month; // month: 1-12
+    if (monthParam && /^\d{4}-\d{2}$/.test(monthParam)) {
+      [year, month] = monthParam.split('-').map(Number);
+    } else {
+      year = today.y; month = today.m;
+    }
+
+    // Helper to format month label in TZ
+    function monthLabel(y, m, tz) {
+      // Use the 15th to avoid DST/date edge weirdness
+      const dt = new Date(Date.UTC(y, m - 1, 15));
+      return new Intl.DateTimeFormat(undefined, { timeZone: tz, month: 'long', year: 'numeric' }).format(dt);
+    }
+
+    // Compute first day of week index and days in month
+    function daysInMonth(y, m) {
+      return new Date(y, m, 0).getDate(); // m = 1-12
+    }
+    const dim = daysInMonth(year, month);
+
+    function weekdayIndex(y, m, d) {
+      // 0=Sunday..6=Saturday (local); acceptable for layout
+      return new Date(y, m - 1, d).getDay();
+    }
+
+    // Build day-of-week headers
+    const headers = weekStartMonday
+      ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+      : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    const headersContainer = document.getElementById('grid-headers');
+    headersContainer.innerHTML = '';
+    headers.forEach(h => {
+      const el = document.createElement('div');
+      el.className = 'dow';
+      el.textContent = h;
+      headersContainer.appendChild(el);
+    });
+
+    // Determine starting offset
+    const firstDow = weekdayIndex(year, month, 1); // 0..6 (Sun..Sat)
+    const offset = weekStartMonday ? (firstDow === 0 ? 6 : firstDow - 1) : firstDow;
+
+    // Previous month details for leading cells
+    const prevYear = month === 1 ? year - 1 : year;
+    const prevMonth = month === 1 ? 12 : month - 1;
+    const prevDim = daysInMonth(prevYear, prevMonth);
+
+    const cal = document.getElementById('calendar');
+    cal.innerHTML = '';
+
+    // Total cells = 42 (6 weeks x 7 days)
+    const totalCells = 42;
+    for (let i = 0; i < totalCells; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+
+      let displayNum, inCurrent = false, dateY = year, dateM = month, dateD;
+      if (i < offset) {
+        // Leading cells from previous month
+        displayNum = prevDim - (offset - 1 - i);
+        dateY = prevYear; dateM = prevMonth; dateD = displayNum;
+        cell.classList.add('other-month');
+      } else if (i >= offset && i < offset + dim) {
+        // Current month
+        displayNum = i - offset + 1;
+        inCurrent = true;
+        dateD = displayNum;
+      } else {
+        // Trailing cells from next month
+        displayNum = i - (offset + dim) + 1;
+        const nextYear = month === 12 ? year + 1 : year;
+        const nextMonth = month === 12 ? 1 : month + 1;
+        dateY = nextYear; dateM = nextMonth; dateD = displayNum;
+        cell.classList.add('other-month');
+      }
+
+      // Highlight today (in TZ) if within current grid
+      if (dateY === today.y && dateM === today.m && dateD === today.d) {
+        cell.classList.add('today');
+      }
+
+      const num = document.createElement('div');
+      num.className = 'day-num';
+      num.textContent = displayNum;
+      cell.appendChild(num);
+
+      cal.appendChild(cell);
+    }
+
+    // Header labels and nav
+    document.getElementById('monthLabel').textContent = monthLabel(year, month, timeZone);
+    document.getElementById('meta').textContent = `${timeZone} • week start: ${weekStartMonday ? 'Mon' : 'Sun'}`;
+
+    function linkFor(y, m) {
+      const mm = String(m).padStart(2, '0');
+      const base = window.location.pathname.replace(/index(-calendar)?\.html$/, 'index-calendar.html');
+      const qs = new URLSearchParams();
+      if (tzParam) qs.set('tz', timeZone);
+      qs.set('month', `${y}-${mm}`);
+      qs.set('weekstart', weekStartMonday ? 'mon' : 'sun');
+      return base + '?' + qs.toString();
+    }
+
+    function prev(y, m) { return m === 1 ? [y - 1, 12] : [y, m - 1]; }
+    function next(y, m) { return m === 12 ? [y + 1, 1] : [y, m + 1]; }
+
+    const [py, pm] = prev(year, month);
+    const [ny, nm] = next(year, month);
+
+    const navL = document.getElementById('nav-left');
+    const navR = document.getElementById('nav-right');
+
+    const aPrev = document.createElement('a');
+    aPrev.href = linkFor(py, pm);
+    aPrev.textContent = '← Prev';
+    navL.appendChild(aPrev);
+
+    const btnToday = document.createElement('a');
+    btnToday.className = 'btn';
+    const qsToday = new URLSearchParams();
+    if (tzParam) qsToday.set('tz', timeZone);
+    qsToday.set('month', `${today.y}-${String(today.m).padStart(2,'0')}`);
+    qsToday.set('weekstart', weekStartMonday ? 'mon' : 'sun');
+    btnToday.href = window.location.pathname.replace(/index(-calendar)?\.html$/, 'index-calendar.html') + '?' + qsToday.toString();
+    btnToday.textContent = 'Today';
+    navR.appendChild(btnToday);
+
+    const aNext = document.createElement('a');
+    aNext.href = linkFor(ny, nm);
+    aNext.textContent = 'Next →';
+    navR.appendChild(aNext);
+  </script>
+</body>
+</html>
